@@ -5,13 +5,15 @@ from typing import Optional
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend.auth import (
     ROLE_LABELS,
     create_access_token,
+    decrypt_pii,
+    encrypt_pii,
     get_current_user,
     hash_password,
     mask_id_card,
@@ -43,6 +45,21 @@ app.add_middleware(
 )
 
 
+def paginate_items(items: list, page: int = 1, page_size: int = 20) -> dict:
+    total = len(items)
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    safe_page = min(max(1, page), total_pages)
+    start = (safe_page - 1) * page_size
+    end = start + page_size
+    return {
+        "items": items[start:end],
+        "total": total,
+        "page": safe_page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+    }
+
+
 @app.on_event("startup")
 def on_startup():
     init_db(seed_demo=True)
@@ -54,6 +71,10 @@ def on_startup():
 class LoginRequest(BaseModel):
     username: str
     password: str
+
+
+class RevealRequest(BaseModel):
+    field: str = Field(pattern="^(phone|id_card)$")
 
 
 class ChangePasswordRequest(BaseModel):
@@ -204,15 +225,20 @@ def change_password(req: ChangePasswordRequest, user: dict = Depends(get_current
 
 
 @app.get("/api/users")
-def list_users(user: dict = Depends(require_roles("admin"))):
+def list_users(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=200),
+    user: dict = Depends(require_roles("admin")),
+):
     with get_conn() as conn:
         rows = conn.execute(
             "SELECT id, username, display_name, role, active, created_at, last_login_at FROM users ORDER BY id ASC"
         ).fetchall()
-    return [
+    items = [
         {**dict(r), "active": bool(r["active"]), "role_label": ROLE_LABELS.get(r["role"], r["role"])}
         for r in rows
     ]
+    return paginate_items(items, page, page_size)
 
 
 @app.post("/api/users")
@@ -257,10 +283,27 @@ def update_user(uid: int, req: UserUpdate, user: dict = Depends(require_roles("a
 
 
 @app.get("/api/audit-logs")
-def get_audit_logs(limit: int = Query(default=60, ge=1, le=200), user: dict = Depends(require_roles("admin"))):
+def get_audit_logs(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=200),
+    user: dict = Depends(require_roles("admin")),
+):
     with get_conn() as conn:
-        rows = conn.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-    return [dict(r) for r in rows]
+        total = conn.execute("SELECT COUNT(*) FROM audit_logs").fetchone()[0]
+        total_pages = max(1, (total + page_size - 1) // page_size)
+        safe_page = min(max(1, page), total_pages)
+        offset = (safe_page - 1) * page_size
+        rows = conn.execute(
+            "SELECT * FROM audit_logs ORDER BY id DESC LIMIT ? OFFSET ?",
+            (page_size, offset),
+        ).fetchall()
+    return {
+        "items": [dict(r) for r in rows],
+        "total": total,
+        "page": safe_page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+    }
 
 
 # -------------------- Overview Dashboard --------------------
@@ -416,6 +459,8 @@ def list_rooms(
     unit_name: Optional[str] = None,
     status: Optional[str] = None,
     q: Optional[str] = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=500),
     user: dict = Depends(get_current_user),
 ):
     sql = """
@@ -445,13 +490,12 @@ def list_rooms(
     sql += " ORDER BY r.building_id ASC, r.unit_name ASC, r.floor ASC, r.room_no ASC"
 
     with get_conn() as conn:
-        rows = conn.execute(sql, params).fetchall()
-    return [dict(r) for r in rows]
+        rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+    return paginate_items(rows, page, page_size)
 
 
 @app.get("/api/rooms/{rid}/detail")
-def room_detail(rid: int, reveal: bool = False, user: dict = Depends(get_current_user)):
-    can_reveal = reveal and user["role"] in ("admin", "manager", "finance")
+def room_detail(rid: int, user: dict = Depends(get_current_user)):
     with get_conn() as conn:
         room = conn.execute(
             """SELECT r.*, b.name AS building_name, COALESCE(r.property_fee_rate, b.property_fee_rate) AS effective_rate
@@ -467,9 +511,12 @@ def room_detail(rid: int, reveal: bool = False, user: dict = Depends(get_current
     res_out = []
     for r in residents:
         d = dict(r)
-        if not can_reveal:
-            d["phone"] = mask_phone(d["phone"])
-            d["id_card"] = mask_id_card(d["id_card"])
+        plain_phone = decrypt_pii(d["phone"])
+        plain_id = decrypt_pii(d["id_card"])
+        d["has_phone"] = bool(plain_phone)
+        d["has_id_card"] = bool(plain_id)
+        d["phone"] = mask_phone(plain_phone)
+        d["id_card"] = mask_id_card(plain_id)
         res_out.append(d)
 
     return {
@@ -627,12 +674,28 @@ def _query_residents(conn, building_id, role_type, status, q):
     if status:
         sql += " AND res.status = ?"
         params.append(status)
-    if q:
-        like = f"%{q.strip()}%"
-        sql += " AND (res.name LIKE ? OR res.phone LIKE ? OR res.id_card LIKE ? OR rm.room_no LIKE ? OR rm.unit_name LIKE ? OR b.name LIKE ?)"
-        params.extend([like, like, like, like, like, like])
     sql += " ORDER BY b.id ASC, rm.unit_name ASC, rm.floor ASC, rm.room_no ASC, res.id ASC"
-    return [dict(r) for r in conn.execute(sql, params).fetchall()]
+    rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+    if q:
+        kw = q.strip().lower()
+        filtered = []
+        for r in rows:
+            plain_phone = decrypt_pii(r.get("phone"))
+            plain_id = decrypt_pii(r.get("id_card"))
+            hay = " ".join(
+                [
+                    str(r.get("name") or ""),
+                    str(r.get("room_no") or ""),
+                    str(r.get("unit_name") or ""),
+                    str(r.get("building_name") or ""),
+                    plain_phone,
+                    plain_id,
+                ]
+            ).lower()
+            if kw in hay:
+                filtered.append(r)
+        return filtered
+    return rows
 
 
 @app.get("/api/residents")
@@ -641,22 +704,45 @@ def list_residents(
     role_type: Optional[str] = None,
     status: Optional[str] = None,
     q: Optional[str] = None,
-    reveal: bool = False,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=500),
     user: dict = Depends(get_current_user),
 ):
-    can_reveal = reveal and user["role"] in ("admin", "manager", "finance")
+    """Returns paginated residents with sensitive fields (phone/id_card) strictly masked by default."""
     with get_conn() as conn:
         rows = _query_residents(conn, building_id, role_type, status, q)
-    for r in rows:
-        if not can_reveal:
-            r["phone_display"] = mask_phone(r["phone"])
-            r["id_card_display"] = mask_id_card(r["id_card"])
-            r["phone"] = r["phone_display"]
-            r["id_card"] = r["id_card_display"]
-        else:
-            r["phone_display"] = r["phone"]
-            r["id_card_display"] = r["id_card"]
-    return rows
+    paged = paginate_items(rows, page, page_size)
+    masked_items = []
+    for r in paged["items"]:
+        plain_phone = decrypt_pii(r.get("phone"))
+        plain_id = decrypt_pii(r.get("id_card"))
+        r["has_phone"] = bool(plain_phone)
+        r["has_id_card"] = bool(plain_id)
+        r["phone"] = mask_phone(plain_phone)
+        r["id_card"] = mask_id_card(plain_id)
+        masked_items.append(r)
+    paged["items"] = masked_items
+    return paged
+
+
+@app.post("/api/residents/{res_id}/reveal")
+def reveal_resident_sensitive(
+    res_id: int,
+    req: RevealRequest,
+    user: dict = Depends(require_roles("admin", "manager", "finance")),
+):
+    """On-demand single-record decryption of one sensitive field with audit logging."""
+    with get_conn() as conn:
+        row = conn.execute("SELECT id, name, phone, id_card FROM residents WHERE id = ?", (res_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="住户记录不存在")
+        plain = decrypt_pii(row[req.field])
+        label = "手机号码" if req.field == "phone" else "证件号码"
+        add_audit_log(conn, user, "查看敏感信息", row["name"], f"单条明文查看：{label}")
+    return JSONResponse(
+        content={"id": res_id, "field": req.field, "value": plain},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.post("/api/residents")
@@ -670,8 +756,8 @@ def create_resident(req: ResidentIn, user: dict = Depends(require_roles("admin",
             (
                 req.room_id,
                 req.name.strip(),
-                req.id_card.strip(),
-                req.phone.strip(),
+                encrypt_pii(req.id_card.strip()),
+                encrypt_pii(req.phone.strip()),
                 req.role_type,
                 req.status,
                 req.move_in_date,
@@ -689,9 +775,9 @@ def update_resident(res_id: int, req: ResidentIn, user: dict = Depends(require_r
         existing = conn.execute("SELECT * FROM residents WHERE id = ?", (res_id,)).fetchone()
         if not existing:
             raise HTTPException(status_code=404, detail="住户记录不存在")
-        # Preserve original sensitive fields if client sent masked asterisks back
-        id_card = existing["id_card"] if "*" in req.id_card else req.id_card.strip()
-        phone = existing["phone"] if "*" in req.phone else req.phone.strip()
+        # Preserve original encrypted sensitive fields if client sent masked asterisks back
+        id_card = existing["id_card"] if "*" in req.id_card else encrypt_pii(req.id_card.strip())
+        phone = existing["phone"] if "*" in req.phone else encrypt_pii(req.phone.strip())
         conn.execute(
             """UPDATE residents SET room_id=?, name=?, id_card=?, phone=?, role_type=?, status=?, move_in_date=?, notes=?
                WHERE id=?""",
@@ -753,17 +839,15 @@ def export_residents(
     role_type: Optional[str] = None,
     status: Optional[str] = None,
     q: Optional[str] = None,
-    reveal: bool = False,
     user: dict = Depends(get_current_user),
 ):
-    can_reveal = reveal and user["role"] in ("admin", "manager", "finance")
+    """Exports filtered residents; sensitive phone/id_card are always masked by default."""
     with get_conn() as conn:
         rows = _query_residents(conn, building_id, role_type, status, q)
-        add_audit_log(conn, user, "导出人员名册", f"共 {len(rows)} 条", f"明文={can_reveal}")
-    if not can_reveal:
-        for r in rows:
-            r["phone"] = mask_phone(r["phone"])
-            r["id_card"] = mask_id_card(r["id_card"])
+        add_audit_log(conn, user, "导出人员名册", f"共 {len(rows)} 条", "已脱敏导出")
+    for r in rows:
+        r["phone"] = mask_phone(r.get("phone"))
+        r["id_card"] = mask_id_card(r.get("id_card"))
     return _xlsx_response(build_residents_xlsx(rows), f"小区人员名册_{datetime.now().strftime('%Y%m%d')}.xlsx")
 
 
@@ -806,10 +890,25 @@ def list_parking(
     zone: Optional[str] = None,
     status: Optional[str] = None,
     q: Optional[str] = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=500),
     user: dict = Depends(get_current_user),
 ):
     with get_conn() as conn:
-        return _query_parking(conn, zone, status, q)
+        rows = _query_parking(conn, zone, status, q)
+        zones = [r["zone"] for r in conn.execute("SELECT DISTINCT zone FROM parking_spots ORDER BY zone ASC").fetchall()]
+    used_cnt = sum(1 for r in rows if r["status"] in ("已绑定", "已出租"))
+    free_cnt = sum(1 for r in rows if r["status"] == "空闲")
+    monthly_rev = sum(float(r["monthly_fee"] or 0) for r in rows if r["status"] in ("已绑定", "已出租"))
+    paged = paginate_items(rows, page, page_size)
+    paged["zones"] = zones
+    paged["summary"] = {
+        "total": len(rows),
+        "used": used_cnt,
+        "free": free_cnt,
+        "monthly_rev": round(monthly_rev, 2),
+    }
+    return paged
 
 
 @app.post("/api/parking")
@@ -928,6 +1027,8 @@ def list_bills(
     bill_type: Optional[str] = None,
     status: Optional[str] = None,
     q: Optional[str] = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=500),
     user: dict = Depends(get_current_user),
 ):
     with get_conn() as conn:
@@ -937,17 +1038,16 @@ def list_bills(
     tot_due = sum(r["amount_due"] for r in rows if r["status"] != "作废")
     tot_paid = sum(r["amount_paid"] for r in rows if r["status"] != "作废")
     tot_unpaid = max(0.0, tot_due - tot_paid)
-    return {
-        "items": rows,
-        "periods": periods,
-        "summary": {
-            "count": len(rows),
-            "total_due": round(tot_due, 2),
-            "total_paid": round(tot_paid, 2),
-            "total_unpaid": round(tot_unpaid, 2),
-            "rate": round((tot_paid / tot_due * 100.0), 1) if tot_due > 0 else 0.0,
-        },
+    paged = paginate_items(rows, page, page_size)
+    paged["periods"] = periods
+    paged["summary"] = {
+        "count": len(rows),
+        "total_due": round(tot_due, 2),
+        "total_paid": round(tot_paid, 2),
+        "total_unpaid": round(tot_unpaid, 2),
+        "rate": round((tot_paid / tot_due * 100.0), 1) if tot_due > 0 else 0.0,
     }
+    return paged
 
 
 def _next_bill_no(conn, prefix: str, period: str) -> str:

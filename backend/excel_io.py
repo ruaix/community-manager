@@ -232,7 +232,9 @@ def import_residents_xlsx(conn, file_bytes: bytes, default_role: str = "业主")
             elif area_s and area_val > 0:
                 conn.execute("UPDATE rooms SET area = ? WHERE id = ?", (area_val, r_id))
 
-            # 3. Upsert resident (deduplicate by id_card if provided, otherwise by room_id + name)
+            # 3. Upsert resident (deduplicate by decrypted id_card if provided, otherwise by room_id + name)
+            from backend.auth import decrypt_pii, encrypt_pii
+
             id_card = get_val("id_card")
             phone = get_val("phone")
             role_type = get_val("role_type") or default_role
@@ -248,16 +250,23 @@ def import_residents_xlsx(conn, file_bytes: bytes, default_role: str = "业主")
             notes = get_val("notes")
 
             existing = None
+            room_res_rows = conn.execute(
+                "SELECT id, name, id_card FROM residents WHERE room_id = ?",
+                (r_id,),
+            ).fetchall()
             if id_card:
-                existing = conn.execute(
-                    "SELECT id FROM residents WHERE id_card = ? AND room_id = ?",
-                    (id_card, r_id),
-                ).fetchone()
+                for cand in room_res_rows:
+                    if decrypt_pii(cand["id_card"]) == id_card:
+                        existing = cand
+                        break
             if not existing:
-                existing = conn.execute(
-                    "SELECT id FROM residents WHERE room_id = ? AND name = ?",
-                    (r_id, name),
-                ).fetchone()
+                for cand in room_res_rows:
+                    if cand["name"] == name:
+                        existing = cand
+                        break
+
+            enc_id = encrypt_pii(id_card) if id_card else ""
+            enc_phone = encrypt_pii(phone) if phone else ""
 
             if existing:
                 res_id = existing["id"]
@@ -268,14 +277,14 @@ def import_residents_xlsx(conn, file_bytes: bytes, default_role: str = "业主")
                            role_type = ?,
                            notes = CASE WHEN ? != '' THEN ? ELSE notes END
                        WHERE id = ?""",
-                    (id_card, id_card, phone, phone, role_type, notes, notes, res_id),
+                    (enc_id, enc_id, enc_phone, enc_phone, role_type, notes, notes, res_id),
                 )
                 stats["residents_updated"] += 1
             else:
                 cur = conn.execute(
                     """INSERT INTO residents(room_id, name, id_card, phone, role_type, status, notes, created_at)
                        VALUES (?,?,?,?,?,?,?,?)""",
-                    (r_id, name, id_card, phone, role_type, "在住", notes, ts),
+                    (r_id, name, enc_id, enc_phone, role_type, "在住", notes, ts),
                 )
                 res_id = cur.lastrowid
                 stats["residents_created"] += 1

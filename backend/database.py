@@ -166,6 +166,22 @@ def init_db(seed_demo: bool = True):
             if b_cnt == 0:
                 _seed_fictional_demo_data(conn)
 
+        _migrate_encrypt_existing_pii(conn)
+
+
+def _migrate_encrypt_existing_pii(conn: sqlite3.Connection):
+    """Transparently upgrades any legacy plaintext phone/id_card values to enc:v1 at rest."""
+    from backend.auth import ENC_PREFIX, encrypt_pii
+
+    rows = conn.execute("SELECT id, id_card, phone FROM residents").fetchall()
+    for r in rows:
+        idc = r["id_card"] or ""
+        ph = r["phone"] or ""
+        new_idc = encrypt_pii(idc) if idc and not idc.startswith(ENC_PREFIX) else idc
+        new_ph = encrypt_pii(ph) if ph and not ph.startswith(ENC_PREFIX) else ph
+        if new_idc != idc or new_ph != ph:
+            conn.execute("UPDATE residents SET id_card=?, phone=? WHERE id=?", (new_idc, new_ph, r["id"]))
+
 
 def add_audit_log(conn: sqlite3.Connection, user: dict, action: str, target: str, detail: str = ""):
     conn.execute(

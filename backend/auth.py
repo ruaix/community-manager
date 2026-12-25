@@ -167,21 +167,82 @@ def require_roles(*allowed_roles: str) -> Callable:
     return _checker
 
 
-def mask_phone(phone: str | None) -> str:
-    if not phone:
+ENC_PREFIX = "enc:v1:"
+
+
+def _derive_pii_keys() -> tuple[bytes, bytes]:
+    master = _get_secret_key()
+    enc_key = hmac.new(master, b"pii-enc-key-v1", hashlib.sha256).digest()
+    mac_key = hmac.new(master, b"pii-mac-key-v1", hashlib.sha256).digest()
+    return enc_key, mac_key
+
+
+def _keystream(enc_key: bytes, nonce: bytes, length: int) -> bytes:
+    out = bytearray()
+    counter = 0
+    while len(out) < length:
+        block = hashlib.sha256(enc_key + nonce + counter.to_bytes(4, "big")).digest()
+        out.extend(block)
+        counter += 1
+    return bytes(out[:length])
+
+
+def encrypt_pii(plain: str | None) -> str:
+    """Encrypts a sensitive string (phone/id_card) for storage; preserves empty values."""
+    if not plain:
         return ""
-    s = str(phone).strip()
+    s = str(plain).strip()
+    if not s or s.startswith(ENC_PREFIX):
+        return s
+    enc_key, mac_key = _derive_pii_keys()
+    nonce = secrets.token_bytes(16)
+    raw = s.encode("utf-8")
+    ks = _keystream(enc_key, nonce, len(raw))
+    ct = bytes(a ^ b for a, b in zip(raw, ks))
+    tag = hmac.new(mac_key, nonce + ct, hashlib.sha256).digest()[:16]
+    return ENC_PREFIX + _b64url_encode(nonce + tag + ct)
+
+
+def decrypt_pii(stored: str | None) -> str:
+    """Decrypts an enc:v1 value; transparently returns legacy unencrypted values for backward compatibility."""
+    if not stored:
+        return ""
+    s = str(stored).strip()
+    if not s.startswith(ENC_PREFIX):
+        return s
+    try:
+        blob = _b64url_decode(s[len(ENC_PREFIX) :])
+        if len(blob) < 32:
+            return ""
+        nonce, tag, ct = blob[:16], blob[16:32], blob[32:]
+        enc_key, mac_key = _derive_pii_keys()
+        expected_tag = hmac.new(mac_key, nonce + ct, hashlib.sha256).digest()[:16]
+        if not hmac.compare_digest(tag, expected_tag):
+            return ""
+        ks = _keystream(enc_key, nonce, len(ct))
+        raw = bytes(a ^ b for a, b in zip(ct, ks))
+        return raw.decode("utf-8")
+    except Exception:
+        return ""
+
+
+def mask_phone(phone: str | None) -> str:
+    s = decrypt_pii(phone)
+    if not s:
+        return ""
     if len(s) >= 7:
         return f"{s[:3]}****{s[-4:]}"
-    return s
+    if len(s) >= 4:
+        return f"{s[:2]}****"
+    return "****"
 
 
 def mask_id_card(id_card: str | None) -> str:
-    if not id_card:
+    s = decrypt_pii(id_card)
+    if not s:
         return ""
-    s = str(id_card).strip()
     if len(s) >= 10:
         return f"{s[:4]}{'*' * (len(s) - 8)}{s[-4:]}"
     if len(s) >= 6:
         return f"{s[:2]}****{s[-2:]}"
-    return s
+    return "****"

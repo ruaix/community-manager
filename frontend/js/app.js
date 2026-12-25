@@ -9,12 +9,19 @@
     rooms: [],
     selectedBuildingId: null,
     roomViewMode: "matrix", // matrix | table
-    revealPII: false,
     filters: {
       rooms: { status: "", q: "" },
       residents: { building_id: "", role_type: "", status: "", q: "" },
       parking: { zone: "", status: "", q: "" },
       bills: { period: "", bill_type: "", status: "", q: "" },
+    },
+    pagination: {
+      rooms: { page: 1, page_size: 20 },
+      residents: { page: 1, page_size: 20 },
+      parking: { page: 1, page_size: 20 },
+      bills: { page: 1, page_size: 20 },
+      users: { page: 1, page_size: 20 },
+      logs: { page: 1, page_size: 20 },
     },
   };
 
@@ -36,6 +43,78 @@
   const canManageFinance = () => state.user && ["admin", "finance"].includes(state.user.role);
   const canRevealPII = () => state.user && ["admin", "manager", "finance"].includes(state.user.role);
   const isAdmin = () => state.user && state.user.role === "admin";
+
+  const SMALL_EYE_SVG = `<svg class="s-eye" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>`;
+  const SMALL_EYE_OFF_SVG = `<svg class="s-eye-off hidden" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-7 0-11-7-11-7a21.77 21.77 0 0 1 5.06-5.94"/><path d="M9.9 4.24A10.94 10.94 0 0 1 12 5c7 0 11 7 11 7a21.8 21.8 0 0 1-3.17 4.35"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`;
+
+  function sensitiveFieldHtml(resId, field, maskedVal, hasVal) {
+    if (!hasVal || !maskedVal) {
+      return '<span style="color:var(--ink-muted)">—</span>';
+    }
+    const eyeBtn = canRevealPII()
+      ? `<button type="button" class="sensitive-eye" data-reveal-id="${resId}" data-reveal-field="${field}" data-masked="${esc(maskedVal)}" data-shown="false" title="点击查看明文" aria-label="查看明文">${SMALL_EYE_SVG}${SMALL_EYE_OFF_SVG}</button>`
+      : "";
+    return `<span class="sensitive-cell"><span class="mono sensitive-val">${esc(maskedVal)}</span>${eyeBtn}</span>`;
+  }
+
+  function renderPaginationHtml(meta, prefix) {
+    const total = Number(meta.total || 0);
+    const page = Number(meta.page || 1);
+    const pageSize = Number(meta.page_size || 20);
+    const totalPages = Math.max(1, Number(meta.total_pages || 1));
+
+    const pages = [];
+    const addPage = (p) => {
+      if (p >= 1 && p <= totalPages && !pages.includes(p)) pages.push(p);
+    };
+    addPage(1);
+    for (let p = page - 2; p <= page + 2; p++) addPage(p);
+    addPage(totalPages);
+    pages.sort((a, b) => a - b);
+
+    let numsHtml = "";
+    let prev = 0;
+    for (const p of pages) {
+      if (prev && p - prev > 1) numsHtml += `<span class="page-ellipsis">…</span>`;
+      numsHtml += `<button type="button" class="page-btn ${p === page ? "active" : ""}" data-${prefix}-page="${p}">${p}</button>`;
+      prev = p;
+    }
+
+    const sizes = [10, 20, 50, 100];
+    return `
+      <div class="pagination-bar">
+        <div class="pagination-info">
+          <span>共 <strong class="tabular">${total}</strong> 条 · 第 <strong class="tabular">${page}</strong> / ${totalPages} 页</span>
+          <select id="${prefix}-page-size" aria-label="每页条数">
+            ${sizes.map((s) => `<option value="${s}" ${pageSize === s ? "selected" : ""}>${s} 条/页</option>`).join("")}
+          </select>
+        </div>
+        <div class="page-controls">
+          <button type="button" class="page-btn" data-${prefix}-page="${page - 1}" ${page <= 1 ? "disabled" : ""}>上一页</button>
+          ${numsHtml}
+          <button type="button" class="page-btn" data-${prefix}-page="${page + 1}" ${page >= totalPages ? "disabled" : ""}>下一页</button>
+        </div>
+      </div>`;
+  }
+
+  function bindPagination(prefix, meta, pgState, reloadFn) {
+    const totalPages = Math.max(1, Number(meta.total_pages || 1));
+    document.querySelectorAll(`[data-${prefix}-page]`).forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const target = Number(btn.getAttribute(`data-${prefix}-page`));
+        if (target >= 1 && target <= totalPages && target !== pgState.page) {
+          pgState.page = target;
+          reloadFn();
+        }
+      })
+    );
+    const sel = document.getElementById(`${prefix}-page-size`);
+    sel?.addEventListener("change", (e) => {
+      pgState.page_size = Number(e.target.value);
+      pgState.page = 1;
+      reloadFn();
+    });
+  }
 
   function toast(msg, isError = false) {
     const el = document.createElement("div");
@@ -148,7 +227,6 @@
   function logout(notify = true) {
     state.token = "";
     state.user = null;
-    state.revealPII = false;
     localStorage.removeItem(TOKEN_KEY);
     closeModal();
     closeDrawer();
@@ -367,11 +445,21 @@
 
   async function loadAndPaintBuildings() {
     const f = state.filters.rooms;
+    const pg = state.pagination.rooms;
     const qs = new URLSearchParams();
     if (state.selectedBuildingId) qs.set("building_id", state.selectedBuildingId);
     if (f.status) qs.set("status", f.status);
     if (f.q) qs.set("q", f.q);
-    state.rooms = await api(`/api/rooms?${qs.toString()}`);
+    if (state.roomViewMode === "matrix") {
+      qs.set("page", "1");
+      qs.set("page_size", "500");
+    } else {
+      qs.set("page", String(pg.page));
+      qs.set("page_size", String(pg.page_size));
+    }
+    const resp = await api(`/api/rooms?${qs.toString()}`);
+    state.rooms = resp.items;
+    if (state.roomViewMode === "table") pg.page = resp.page;
 
     const activeBld = state.buildings.find((b) => b.id === state.selectedBuildingId);
 
@@ -475,7 +563,8 @@
               )
               .join("")}
           </tbody>
-        </table></div>`;
+        </table></div>
+        ${renderPaginationHtml(resp, "rooms")}`;
     }
 
     $("#view-container").innerHTML = `
@@ -521,9 +610,14 @@
       </section>
     `;
 
+    if (state.roomViewMode === "table") {
+      bindPagination("rooms", resp, state.pagination.rooms, loadAndPaintBuildings);
+    }
+
     document.querySelectorAll(".building-tab").forEach((btn) =>
       btn.addEventListener("click", () => {
         state.selectedBuildingId = Number(btn.dataset.bid);
+        state.pagination.rooms.page = 1;
         loadAndPaintBuildings();
       })
     );
@@ -533,14 +627,17 @@
     });
     $("#mode-table")?.addEventListener("click", () => {
       state.roomViewMode = "table";
+      state.pagination.rooms.page = 1;
       loadAndPaintBuildings();
     });
     $("#room-search")?.addEventListener("input", debounce((e) => {
       state.filters.rooms.q = e.target.value;
+      state.pagination.rooms.page = 1;
       loadAndPaintBuildings();
     }, 240));
     $("#room-status-filter")?.addEventListener("change", (e) => {
       state.filters.rooms.status = e.target.value;
+      state.pagination.rooms.page = 1;
       loadAndPaintBuildings();
     });
     $("#btn-edit-active-bld")?.addEventListener("click", () => openBuildingModal(activeBld));
@@ -581,7 +678,7 @@
 
   async function openRoomDrawer(roomId) {
     try {
-      const d = await api(`/api/rooms/${roomId}/detail?reveal=${state.revealPII}`);
+      const d = await api(`/api/rooms/${roomId}/detail`);
       const rm = d.room;
       const html = `
         <div class="detail-kv">
@@ -608,7 +705,10 @@
                       (r) => `<div class="mini-item">
                         <div>
                           <strong>${esc(r.name)}</strong> ${statusBadge(r.role_type)} ${statusBadge(r.status)}
-                          <div class="mono" style="color:var(--ink-muted);margin-top:3px">${esc(r.phone || "未填手机")} · ${esc(r.id_card || "未填证件")}</div>
+                          <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:4px;color:var(--ink-muted)">
+                            <span>手机：${sensitiveFieldHtml(r.id, "phone", r.phone, r.has_phone)}</span>
+                            <span>证件：${sensitiveFieldHtml(r.id, "id_card", r.id_card, r.has_id_card)}</span>
+                          </div>
                         </div>
                       </div>`
                     )
@@ -905,27 +1005,19 @@
   // ==================== 3. Residents & Excel Import/Export ====================
 
   async function renderResidentsView() {
-    const actions = [];
-    if (canRevealPII()) {
-      actions.push(
-        `<button class="btn btn-secondary" id="btn-toggle-pii">${state.revealPII ? "隐藏敏感信息" : "显示明文手机/证件"}</button>`
-      );
-    }
-    actions.push(`<button class="btn btn-secondary" id="btn-dl-tpl">下载模板</button>`);
-    actions.push(`<button class="btn btn-secondary" id="btn-export-res">导出 Excel</button>`);
+    const actions = [
+      `<button class="btn btn-secondary" id="btn-dl-tpl">下载模板</button>`,
+      `<button class="btn btn-secondary" id="btn-export-res">导出 Excel</button>`,
+    ];
     if (canManageProp()) {
       actions.push(`<button class="btn btn-secondary" id="btn-import-res">导入名册 (.xlsx)</button>`);
       actions.push(`<button class="btn btn-primary" id="btn-add-res">+ 登记住户</button>`);
     }
     $("#topbar-actions").innerHTML = actions.join("");
 
-    $("#btn-toggle-pii")?.addEventListener("click", () => {
-      state.revealPII = !state.revealPII;
-      renderResidentsView();
-    });
     $("#btn-dl-tpl")?.addEventListener("click", () => downloadExport("/api/residents/template"));
     $("#btn-export-res")?.addEventListener("click", () => {
-      const qs = residentFilterParams();
+      const qs = residentFilterParams(false);
       downloadExport(`/api/residents/export?${qs.toString()}`);
     });
     $("#btn-import-res")?.addEventListener("click", () => openImportModal());
@@ -939,20 +1031,28 @@
     }
   }
 
-  function residentFilterParams() {
+  function residentFilterParams(withPagination = true) {
     const f = state.filters.residents;
+    const pg = state.pagination.residents;
     const qs = new URLSearchParams();
     if (f.building_id) qs.set("building_id", f.building_id);
     if (f.role_type) qs.set("role_type", f.role_type);
     if (f.status) qs.set("status", f.status);
     if (f.q) qs.set("q", f.q);
-    if (state.revealPII) qs.set("reveal", "true");
+    if (withPagination) {
+      qs.set("page", String(pg.page));
+      qs.set("page_size", String(pg.page_size));
+    }
     return qs;
   }
 
   async function loadAndPaintResidents() {
     const f = state.filters.residents;
-    const rows = await api(`/api/residents?${residentFilterParams().toString()}`);
+    const pg = state.pagination.residents;
+    const resp = await api(`/api/residents?${residentFilterParams(true).toString()}`);
+    const rows = resp.items;
+    pg.page = resp.page;
+    const startIdx = (resp.page - 1) * resp.page_size;
 
     const bOpts = state.buildings
       .map((b) => `<option value="${b.id}" ${String(f.building_id) === String(b.id) ? "selected" : ""}>${esc(b.name)}</option>`)
@@ -962,14 +1062,14 @@
       ? rows
           .map(
             (r, idx) => `<tr>
-              <td class="tabular" style="color:var(--ink-muted)">${idx + 1}</td>
+              <td class="tabular" style="color:var(--ink-muted)">${startIdx + idx + 1}</td>
               <td>${esc(r.building_name)}</td>
               <td>${esc(r.unit_name)}</td>
               <td><strong>${esc(r.room_no)}</strong></td>
               <td><strong>${esc(r.name)}</strong></td>
               <td>${statusBadge(r.role_type)}</td>
-              <td class="mono">${esc(r.id_card || "—")}</td>
-              <td class="mono">${esc(r.phone || "—")}</td>
+              <td>${sensitiveFieldHtml(r.id, "id_card", r.id_card, r.has_id_card)}</td>
+              <td>${sensitiveFieldHtml(r.id, "phone", r.phone, r.has_phone)}</td>
               <td>${statusBadge(r.status)}</td>
               <td class="row-actions">
                 ${canManageProp() ? `<button class="btn btn-ghost btn-xs" data-res-edit="${r.id}">编辑</button>` : ""}
@@ -994,7 +1094,7 @@
             <option value="">全部状态</option>
             ${["在住", "已搬离"].map((s) => `<option value="${s}" ${f.status === s ? "selected" : ""}>${s}</option>`).join("")}
           </select>
-          <span style="margin-left:auto;font-size:12.5px;color:var(--ink-muted)">共 <strong class="tabular">${rows.length}</strong> 条记录</span>
+          <span style="margin-left:auto;font-size:12.5px;color:var(--ink-muted)">共 <strong class="tabular">${resp.total}</strong> 条记录</span>
         </div>
 
         <div class="table-wrap">
@@ -1005,23 +1105,30 @@
             <tbody>${tbody}</tbody>
           </table>
         </div>
+        ${renderPaginationHtml(resp, "residents")}
       </section>
     `;
 
+    bindPagination("residents", resp, state.pagination.residents, loadAndPaintResidents);
+
     $("#res-q").addEventListener("input", debounce((e) => {
       state.filters.residents.q = e.target.value;
+      state.pagination.residents.page = 1;
       loadAndPaintResidents();
     }, 240));
     $("#res-bld").addEventListener("change", (e) => {
       state.filters.residents.building_id = e.target.value;
+      state.pagination.residents.page = 1;
       loadAndPaintResidents();
     });
     $("#res-role").addEventListener("change", (e) => {
       state.filters.residents.role_type = e.target.value;
+      state.pagination.residents.page = 1;
       loadAndPaintResidents();
     });
     $("#res-status").addEventListener("change", (e) => {
       state.filters.residents.status = e.target.value;
+      state.pagination.residents.page = 1;
       loadAndPaintResidents();
     });
 
@@ -1046,7 +1153,8 @@
   }
 
   async function openResidentModal(rec = null, presetRoomId = null) {
-    const allRooms = await api("/api/rooms");
+    const roomsResp = await api("/api/rooms?page=1&page_size=500");
+    const allRooms = roomsResp.items || [];
     if (!allRooms.length) return toast("请先创建楼栋和房间，或直接导入 Excel 名册", true);
     const targetRoomId = rec?.room_id || presetRoomId || allRooms[0].id;
     const rOpts = allRooms
@@ -1178,7 +1286,7 @@
     }
     $("#topbar-actions").innerHTML = actions.join("");
     $("#btn-export-park")?.addEventListener("click", () => {
-      const qs = parkingFilterParams();
+      const qs = parkingFilterParams(false);
       downloadExport(`/api/parking/export?${qs.toString()}`);
     });
     $("#btn-add-park")?.addEventListener("click", () => openParkingModal());
@@ -1186,25 +1294,29 @@
     await loadAndPaintParking();
   }
 
-  function parkingFilterParams() {
+  function parkingFilterParams(withPagination = true) {
     const f = state.filters.parking;
+    const pg = state.pagination.parking;
     const qs = new URLSearchParams();
     if (f.zone) qs.set("zone", f.zone);
     if (f.status) qs.set("status", f.status);
     if (f.q) qs.set("q", f.q);
+    if (withPagination) {
+      qs.set("page", String(pg.page));
+      qs.set("page_size", String(pg.page_size));
+    }
     return qs;
   }
 
   async function loadAndPaintParking() {
     const f = state.filters.parking;
-    const rows = await api(`/api/parking?${parkingFilterParams().toString()}`);
+    const pg = state.pagination.parking;
+    const resp = await api(`/api/parking?${parkingFilterParams(true).toString()}`);
+    const rows = resp.items;
+    pg.page = resp.page;
+    const sm = resp.summary || { total: rows.length, used: 0, free: 0, monthly_rev: 0 };
 
-    const zones = Array.from(new Set(["地下一层", "地下二层", "地面东区", "地面西区", ...rows.map((r) => r.zone)]));
-    const usedCnt = rows.filter((r) => ["已绑定", "已出租"].includes(r.status)).length;
-    const freeCnt = rows.filter((r) => r.status === "空闲").length;
-    const monthlyRev = rows
-      .filter((r) => ["已绑定", "已出租"].includes(r.status))
-      .reduce((s, r) => s + Number(r.monthly_fee || 0), 0);
+    const zones = Array.from(new Set(["地下一层", "地下二层", "地面东区", "地面西区", ...(resp.zones || [])]));
 
     const tbody = rows.length
       ? rows
@@ -1231,10 +1343,10 @@
 
     $("#view-container").innerHTML = `
       <div class="summary-strip">
-        <div class="summary-box"><span>筛选车位总数</span><strong class="tabular">${rows.length} 个</strong></div>
-        <div class="summary-box"><span>已绑定 / 已出租</span><strong class="text-green tabular">${usedCnt} 个</strong></div>
-        <div class="summary-box"><span>空闲可用</span><strong class="tabular">${freeCnt} 个</strong></div>
-        <div class="summary-box"><span>月度车位费应收</span><strong class="tabular">${fmtMoney(monthlyRev)}</strong></div>
+        <div class="summary-box"><span>筛选车位总数</span><strong class="tabular">${sm.total} 个</strong></div>
+        <div class="summary-box"><span>已绑定 / 已出租</span><strong class="text-green tabular">${sm.used} 个</strong></div>
+        <div class="summary-box"><span>空闲可用</span><strong class="tabular">${sm.free} 个</strong></div>
+        <div class="summary-box"><span>月度车位费应收</span><strong class="tabular">${fmtMoney(sm.monthly_rev)}</strong></div>
       </div>
 
       <section class="panel">
@@ -1255,19 +1367,25 @@
             <tbody>${tbody}</tbody>
           </table>
         </div>
+        ${renderPaginationHtml(resp, "parking")}
       </section>
     `;
 
+    bindPagination("parking", resp, state.pagination.parking, loadAndPaintParking);
+
     $("#park-q").addEventListener("input", debounce((e) => {
       state.filters.parking.q = e.target.value;
+      state.pagination.parking.page = 1;
       loadAndPaintParking();
     }, 240));
     $("#park-zone").addEventListener("change", (e) => {
       state.filters.parking.zone = e.target.value;
+      state.pagination.parking.page = 1;
       loadAndPaintParking();
     });
     $("#park-status").addEventListener("change", (e) => {
       state.filters.parking.status = e.target.value;
+      state.pagination.parking.page = 1;
       loadAndPaintParking();
     });
 
@@ -1292,7 +1410,12 @@
   }
 
   async function openParkingModal(rec = null) {
-    const [allRooms, allRes] = await Promise.all([api("/api/rooms"), api("/api/residents")]);
+    const [roomsResp, resResp] = await Promise.all([
+      api("/api/rooms?page=1&page_size=500"),
+      api("/api/residents?page=1&page_size=500"),
+    ]);
+    const allRooms = roomsResp.items || [];
+    const allRes = resResp.items || [];
     const rOpts = [
       `<option value="">— 不绑定房间 —</option>`,
       ...allRooms.map(
@@ -1369,7 +1492,7 @@
     }
     $("#topbar-actions").innerHTML = actions.join("");
     $("#btn-export-bills")?.addEventListener("click", () => {
-      downloadExport(`/api/bills/export?${billFilterParams().toString()}`);
+      downloadExport(`/api/bills/export?${billFilterParams(false).toString()}`);
     });
     $("#btn-add-bill")?.addEventListener("click", () => openAddBillModal());
     $("#btn-gen-bills")?.addEventListener("click", () => openGenerateBillsModal());
@@ -1377,21 +1500,28 @@
     await loadAndPaintBills();
   }
 
-  function billFilterParams() {
+  function billFilterParams(withPagination = true) {
     const f = state.filters.bills;
+    const pg = state.pagination.bills;
     const qs = new URLSearchParams();
     if (f.period) qs.set("period", f.period);
     if (f.bill_type) qs.set("bill_type", f.bill_type);
     if (f.status) qs.set("status", f.status);
     if (f.q) qs.set("q", f.q);
+    if (withPagination) {
+      qs.set("page", String(pg.page));
+      qs.set("page_size", String(pg.page_size));
+    }
     return qs;
   }
 
   async function loadAndPaintBills() {
     const f = state.filters.bills;
-    const data = await api(`/api/bills?${billFilterParams().toString()}`);
+    const pg = state.pagination.bills;
+    const data = await api(`/api/bills?${billFilterParams(true).toString()}`);
     const s = data.summary;
     const rows = data.items;
+    pg.page = data.page;
 
     const pOpts = data.periods
       .map((p) => `<option value="${esc(p)}" ${f.period === p ? "selected" : ""}>${esc(p)}</option>`)
@@ -1464,23 +1594,30 @@
             <tbody>${tbody}</tbody>
           </table>
         </div>
+        ${renderPaginationHtml(data, "bills")}
       </section>
     `;
 
+    bindPagination("bills", data, state.pagination.bills, loadAndPaintBills);
+
     $("#bill-q").addEventListener("input", debounce((e) => {
       state.filters.bills.q = e.target.value;
+      state.pagination.bills.page = 1;
       loadAndPaintBills();
     }, 240));
     $("#bill-period").addEventListener("change", (e) => {
       state.filters.bills.period = e.target.value;
+      state.pagination.bills.page = 1;
       loadAndPaintBills();
     });
     $("#bill-type").addEventListener("change", (e) => {
       state.filters.bills.bill_type = e.target.value;
+      state.pagination.bills.page = 1;
       loadAndPaintBills();
     });
     $("#bill-status").addEventListener("change", (e) => {
       state.filters.bills.status = e.target.value;
+      state.pagination.bills.page = 1;
       loadAndPaintBills();
     });
 
@@ -1549,6 +1686,7 @@
             closeModal();
             toast(`生成完成：物业费 ${r.property_created} 笔，车位费 ${r.parking_created} 笔（跳过 ${r.skipped} 笔）`);
             state.filters.bills.period = fd.get("period");
+            state.pagination.bills.page = 1;
             loadAndPaintBills();
           } catch (err) {
             toast(err.message, true);
@@ -1559,7 +1697,12 @@
   }
 
   async function openAddBillModal() {
-    const [allRooms, allPark] = await Promise.all([api("/api/rooms"), api("/api/parking")]);
+    const [roomsResp, parkResp] = await Promise.all([
+      api("/api/rooms?page=1&page_size=500"),
+      api("/api/parking?page=1&page_size=500"),
+    ]);
+    const allRooms = roomsResp.items || [];
+    const allPark = parkResp.items || [];
     const rOpts = [
       '<option value="">— 不关联房间 —</option>',
       ...allRooms.map((r) => `<option value="${r.id}">${esc(r.building_name)} · ${esc(r.unit_name)} · ${esc(r.room_no)}</option>`),
@@ -1703,7 +1846,16 @@
     $("#btn-add-user").addEventListener("click", () => openUserModal());
 
     try {
-      const [users, logs] = await Promise.all([api("/api/users"), api("/api/audit-logs?limit=50")]);
+      const uPg = state.pagination.users;
+      const lPg = state.pagination.logs;
+      const [usersResp, logsResp] = await Promise.all([
+        api(`/api/users?page=${uPg.page}&page_size=${uPg.page_size}`),
+        api(`/api/audit-logs?page=${lPg.page}&page_size=${lPg.page_size}`),
+      ]);
+      const users = usersResp.items || [];
+      const logs = logsResp.items || [];
+      uPg.page = usersResp.page || 1;
+      lPg.page = logsResp.page || 1;
 
       const uRows = users
         .map(
@@ -1735,27 +1887,32 @@
       $("#view-container").innerHTML = `
         <section class="panel">
           <div class="panel-header">
-            <h2 class="panel-title">系统账号与角色权限（RBAC）</h2>
+            <h2 class="panel-title">系统账号与角色权限（RBAC · 共 ${usersResp.total} 个）</h2>
             <span style="font-size:12px;color:var(--ink-muted)">管理员：全权 · 物业管家：房/人/车/导入 · 财务：账单/收款 · 访客：只读脱敏</span>
           </div>
           <div class="table-wrap">
             <table class="data-table">
               <thead><tr><th>用户名</th><th>姓名/称呼</th><th>角色</th><th>状态</th><th>最近登录</th><th>操作</th></tr></thead>
-              <tbody>${uRows}</tbody>
+              <tbody>${uRows || '<tr><td colspan="6"><div class="empty-state">暂无账号</div></td></tr>'}</tbody>
             </table>
           </div>
+          ${renderPaginationHtml(usersResp, "users")}
         </section>
 
         <section class="panel">
-          <div class="panel-header"><h2 class="panel-title">操作审计日志（最近 50 条）</h2></div>
+          <div class="panel-header"><h2 class="panel-title">操作审计日志（共 ${logsResp.total} 条）</h2></div>
           <div class="table-wrap">
             <table class="data-table">
               <thead><tr><th>时间</th><th>操作账号</th><th>动作</th><th>对象</th><th>详情</th></tr></thead>
-              <tbody>${lRows}</tbody>
+              <tbody>${lRows || '<tr><td colspan="5"><div class="empty-state">暂无审计日志</div></td></tr>'}</tbody>
             </table>
           </div>
+          ${renderPaginationHtml(logsResp, "logs")}
         </section>
       `;
+
+      bindPagination("users", usersResp, state.pagination.users, renderUsersView);
+      bindPagination("logs", logsResp, state.pagination.logs, renderUsersView);
 
       document.querySelectorAll("[data-u-edit]").forEach((btn) =>
         btn.addEventListener("click", () => {
@@ -1962,6 +2119,45 @@
     btn.setAttribute("aria-label", showing ? "显示密码" : "隐藏密码");
     btn.querySelector(".icon-eye")?.classList.toggle("hidden", !showing);
     btn.querySelector(".icon-eye-off")?.classList.toggle("hidden", showing);
+  });
+
+  document.addEventListener("click", async (e) => {
+    const btn = e.target.closest(".sensitive-eye");
+    if (!btn || btn.disabled) return;
+    const cell = btn.closest(".sensitive-cell");
+    const valEl = cell?.querySelector(".sensitive-val");
+    if (!valEl) return;
+
+    const isShown = btn.dataset.shown === "true";
+    if (isShown) {
+      valEl.textContent = btn.dataset.masked || "";
+      btn.dataset.shown = "false";
+      btn.title = "点击查看明文";
+      btn.setAttribute("aria-label", "查看明文");
+      btn.querySelector(".s-eye")?.classList.remove("hidden");
+      btn.querySelector(".s-eye-off")?.classList.add("hidden");
+      return;
+    }
+
+    const resId = btn.dataset.revealId;
+    const field = btn.dataset.revealField;
+    btn.disabled = true;
+    try {
+      const res = await api(`/api/residents/${resId}/reveal`, {
+        method: "POST",
+        body: JSON.stringify({ field }),
+      });
+      valEl.textContent = res.value || btn.dataset.masked || "";
+      btn.dataset.shown = "true";
+      btn.title = "点击隐藏明文";
+      btn.setAttribute("aria-label", "隐藏明文");
+      btn.querySelector(".s-eye")?.classList.add("hidden");
+      btn.querySelector(".s-eye-off")?.classList.remove("hidden");
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   $("#login-form").addEventListener("submit", async (e) => {
