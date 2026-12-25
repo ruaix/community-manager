@@ -1,0 +1,9 @@
+services:
+  community-manager:
+    build: .
+    container_name: community-manager
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped

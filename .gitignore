@@ -1,0 +1,21 @@
+# Local database, secret keys, and user-imported real Excel spreadsheets (NEVER commit real resident PII!)
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.xlsx
+*.xls
+*.csv
+.env
+.secret_key
+
+# Python & IDE
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.DS_Store
+Thumbs.db

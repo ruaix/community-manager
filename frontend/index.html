@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>小区综合管理系统 · 物业数字化台账</title>
+  <meta name="description" content="本地化小区物业综合管理系统，支持楼栋房态矩阵、业主与人口名册、车位管理、物业费与车位费台账、Excel 一键导入导出及角色权限管理。" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect x='2' y='2' width='32' height='32' rx='9' fill='%23146C53'/%3E%3Cpath d='M9 26V14.5L18 9l9 5.5V26h-5.5v-6.5h-7V26H9z' fill='%23F7F6F2'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body>
+  <!-- 登录视图 -->
+  <section id="login-screen" class="login-screen">
+    <div class="login-shell">
+      <aside class="login-brand-panel">
+        <div class="brand-mark">
+          <svg viewBox="0 0 36 36" width="36" height="36" aria-hidden="true">
+            <rect x="2" y="2" width="32" height="32" rx="9" fill="#146C53" />
+            <path d="M9 26V14.5L18 9l9 5.5V26h-5.5v-6.5h-7V26H9z" fill="#F7F6F2" />
+            <rect x="15.5" y="13.5" width="5" height="3" rx="0.8" fill="#146C53" />
+          </svg>
+          <div>
+            <div class="brand-title">社区智管</div>
+            <div class="brand-sub">Community Manager · 本地版</div>
+          </div>
+        </div>
+        <h1 class="login-hero">楼栋、房态、住户、车位与收费台账，一处清晰掌控。</h1>
+        <p class="login-lead">
+          纯本地 SQLite 持久化存储，数据完全掌握在自己手中；原生兼容物业人员名册 Excel 一键导入导出，内置多角色权限隔离与收据打印。
+        </p>
+        <ul class="login-highlights">
+          <li>可视化楼栋房态矩阵，空置、自住、出租与欠费一目了然</li>
+          <li>住户手机号与证件号默认隐私脱敏，按角色控制明文查看</li>
+          <li>按月批量自动生成物业费与车位费，支持微信/支付宝/现金登记</li>
+        </ul>
+      </aside>
+
+      <div class="login-form-panel">
+        <div class="login-form-header">
+          <h2>账号登录</h2>
+          <p>请输入物业管理账号，或点击下方演示角色快速体验</p>
+        </div>
+
+        <form id="login-form" class="form-stack">
+          <div class="field">
+            <label for="login-username">用户名</label>
+            <input id="login-username" name="username" type="text" autocomplete="username" placeholder="例如 admin" required />
+          </div>
+          <div class="field">
+            <label for="login-password">密码</label>
+            <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required />
+          </div>
+          <div id="login-error" class="form-error hidden" role="alert"></div>
+          <button type="submit" id="login-submit" class="btn btn-primary btn-block">登录工作台</button>
+        </form>
+
+        <div class="demo-accounts">
+          <div class="demo-title">本地演示角色（点击自动填充）</div>
+          <div class="demo-grid">
+            <button type="button" class="demo-chip" data-user="admin" data-pass="admin123">
+              <strong>超级管理员</strong><span>admin · 全权限/审计</span>
+            </button>
+            <button type="button" class="demo-chip" data-user="manager" data-pass="123456">
+              <strong>物业管家</strong><span>manager · 房/人/车/导入</span>
+            </button>
+            <button type="button" class="demo-chip" data-user="finance" data-pass="123456">
+              <strong>财务专员</strong><span>finance · 账单/收款/导出</span>
+            </button>
+            <button type="button" class="demo-chip" data-user="viewer" data-pass="123456">
+              <strong>只读访客</strong><span>viewer · 只读脱敏浏览</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 主应用工作台 -->
+  <div id="app-shell" class="app-shell hidden">
+    <aside id="sidebar" class="sidebar" aria-label="主导航">
+      <div class="sidebar-top">
+        <div class="brand-mark compact">
+          <svg viewBox="0 0 36 36" width="32" height="32" aria-hidden="true">
+            <rect x="2" y="2" width="32" height="32" rx="9" fill="#146C53" />
+            <path d="M9 26V14.5L18 9l9 5.5V26h-5.5v-6.5h-7V26H9z" fill="#F7F6F2" />
+            <rect x="15.5" y="13.5" width="5" height="3" rx="0.8" fill="#146C53" />
+          </svg>
+          <div>
+            <div class="brand-title">社区智管</div>
+            <div class="brand-sub">物业综合管理台账</div>
+          </div>
+        </div>
+        <button id="sidebar-close" class="icon-btn mobile-only" aria-label="关闭菜单">✕</button>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-view="overview" id="nav-overview">
+          <svg viewBox="0 0 24 24" width="18" height="18"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z" fill="currentColor"/></svg>
+          <span>总览看板</span>
+        </button>
+        <button class="nav-item" data-view="buildings" id="nav-buildings">
+          <svg viewBox="0 0 24 24" width="18" height="18"><path d="M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v4h3a2 2 0 0 1 2 2v10h-2v-8h-3v8h-2V5H6v16H4zm4-12h3v2H8V9zm0 4h3v2H8v-2zm0 4h3v2H8v-2z" fill="currentColor"/></svg>
+          <span>楼栋与房态</span>
+        </button>
+        <button class="nav-item" data-view="residents" id="nav-residents">
+          <svg viewBox="0 0 24 24" width="18" height="18"><path d="M16 11c1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 3-1.34 3-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z" fill="currentColor"/></svg>
+          <span>人口与业主</span>
+        </button>
+        <button class="nav-item" data-view="parking" id="nav-parking">
+          <svg viewBox="0 0 24 24" width="18" height="18"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm4 4v10h2.4v-3.5h2.2c2.1 0 3.6-1.3 3.6-3.25S15.7 7 13.6 7H9zm2.4 2h2.1c.9 0 1.4.45 1.4 1.25s-.5 1.25-1.4 1.25h-2.1V9z" fill="currentColor"/></svg>
+          <span>车位管理</span>
+        </button>
+        <button class="nav-item" data-view="billing" id="nav-billing">
+          <svg viewBox="0 0 24 24" width="18" height="18"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm0 4v2h16V8H4zm0 4v6h16v-6H4zm2 2h5v2H6v-2z" fill="currentColor"/></svg>
+          <span>物业/车位费台账</span>
+        </button>
+        <button class="nav-item admin-only hidden" data-view="users" id="nav-users">
+          <svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z" fill="currentColor"/></svg>
+          <span>权限与审计</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="user-card">
+          <div class="user-avatar" id="user-avatar">管</div>
+          <div class="user-meta">
+            <div class="user-name" id="user-display-name">-</div>
+            <div class="user-role" id="user-role-label">-</div>
+          </div>
+        </div>
+        <div class="sidebar-actions">
+          <button id="btn-change-pw" class="btn btn-ghost btn-sm">改密码</button>
+          <button id="btn-logout" class="btn btn-ghost btn-sm">退出</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="sidebar-open" class="icon-btn mobile-only" aria-label="打开菜单">☰</button>
+          <div>
+            <h1 id="page-title" class="page-title">总览看板</h1>
+            <p id="page-subtitle" class="page-subtitle">实时查看楼栋入住、人口、车位与收费概况</p>
+          </div>
+        </div>
+        <div class="topbar-right" id="topbar-actions"></div>
+      </header>
+
+      <div id="view-container" class="view-container"></div>
+    </main>
+  </div>
+
+  <!-- 通用弹窗 -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog" id="modal-dialog">
+      <div class="modal-header">
+        <h3 id="modal-title">标题</h3>
+        <button id="modal-close" class="icon-btn" aria-label="关闭">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- 房间详情侧滑抽屉 -->
+  <div id="drawer-backdrop" class="drawer-backdrop hidden">
+    <aside class="drawer-panel" id="drawer-panel">
+      <div class="modal-header">
+        <h3 id="drawer-title">房间详情</h3>
+        <button id="drawer-close" class="icon-btn" aria-label="关闭">✕</button>
+      </div>
+      <div id="drawer-body" class="drawer-body"></div>
+    </aside>
+  </div>
+
+  <!-- 全局轻提示 -->
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+  <script src="/js/app.js"></script>
+</body>
+</html>
