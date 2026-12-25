@@ -22,11 +22,13 @@ from backend.auth import (
 )
 from backend.database import add_audit_log, get_conn, init_db, now_str
 from backend.excel_io import (
+    build_area_template_xlsx,
     build_bills_xlsx,
     build_parking_xlsx,
     build_residents_xlsx,
     build_template_xlsx,
     import_residents_xlsx,
+    import_room_areas_xlsx,
 )
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
@@ -571,6 +573,37 @@ def delete_room(rid: int, user: dict = Depends(require_roles("admin", "manager")
         conn.execute("DELETE FROM rooms WHERE id = ?", (rid,))
         add_audit_log(conn, user, "删除房间", f"{row['unit_name']} {row['room_no']}")
     return {"ok": True}
+
+
+@app.post("/api/rooms/import-area")
+async def import_room_areas(
+    file: UploadFile = File(...),
+    create_missing: bool = Form(default=False),
+    user: dict = Depends(require_roles("admin", "manager")),
+):
+    if not file.filename or not file.filename.lower().endswith(".xlsx"):
+        raise HTTPException(status_code=400, detail="请上传 .xlsx 格式的 Excel 表格文件")
+    content = await file.read()
+    if len(content) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="文件过大，限制 20MB 以内")
+    with get_conn() as conn:
+        try:
+            stats = import_room_areas_xlsx(conn, content, create_missing=create_missing)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Excel 解析失败：{exc}") from exc
+        add_audit_log(
+            conn,
+            user,
+            "导入建筑面积",
+            file.filename,
+            f"更新 {stats['rooms_updated']} 间、无变化 {stats['rooms_unchanged']} 间、新建 {stats['rooms_created']} 间、未匹配 {stats['not_found_rows']} 行",
+        )
+    return stats
+
+
+@app.get("/api/rooms/area-template")
+def download_area_template(user: dict = Depends(get_current_user)):
+    return _xlsx_response(build_area_template_xlsx(), "建筑面积导入模板.xlsx")
 
 
 # -------------------- Residents & Excel Import/Export --------------------

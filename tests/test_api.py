@@ -123,6 +123,53 @@ class CommunityManagerTest(unittest.TestCase):
         ov = get_overview(user=admin)
         self.assertGreater(ov["counts"]["buildings"], 0)
 
+    def test_05_import_room_areas_only_updates_area(self):
+        from backend.excel_io import build_area_template_xlsx, import_room_areas_xlsx
+
+        # Snapshot resident count and existing room status before import
+        with get_conn() as conn:
+            res_before = conn.execute("SELECT COUNT(*) FROM residents").fetchone()[0]
+            rm_before = conn.execute(
+                """SELECT r.id, r.area, r.status FROM rooms r JOIN buildings b ON r.building_id = b.id
+                   WHERE b.name='1幢' AND r.unit_name='甲单元' AND r.room_no='101室'"""
+            ).fetchone()
+            self.assertIsNotNone(rm_before)
+
+        # Build workbook matching user's exact screenshot headers (including ignored 姓名（待核） & 面积 / ㎡)
+        wb = Workbook()
+        ws = wb.active
+        ws.append(["楼栋", "单元 / 用途", "房号", "姓名（待核）", "面积 / ㎡"])
+        ws.append(["1幢", "甲单元", "101室", "绝不应写入的姓名", 108.88])
+        ws.append(["1幢", "甲单元", "201", "同样应被忽略", "115.5㎡"])
+        ws.append(["1幢", "甲单元", "999室", "不存在的房号", 88.0])
+        buf = io.BytesIO()
+        wb.save(buf)
+        raw = buf.getvalue()
+
+        with get_conn() as conn:
+            st = import_room_areas_xlsx(conn, raw, create_missing=False)
+            self.assertEqual(st["rooms_updated"], 2)
+            self.assertEqual(st["rooms_created"], 0)
+            self.assertEqual(st["not_found_rows"], 1)
+            self.assertIn("1幢 甲单元 999室", st["not_found_list"])
+
+            rm_after = conn.execute("SELECT area, status FROM rooms WHERE id = ?", (rm_before["id"],)).fetchone()
+            self.assertAlmostEqual(rm_after["area"], 108.88, places=2)
+            self.assertEqual(rm_after["status"], rm_before["status"])
+            res_after = conn.execute("SELECT COUNT(*) FROM residents").fetchone()[0]
+            self.assertEqual(res_before, res_after)
+            # Confirm ignored name was never written
+            leaked = conn.execute("SELECT COUNT(*) FROM residents WHERE name = '绝不应写入的姓名'").fetchone()[0]
+            self.assertEqual(leaked, 0)
+
+            # With create_missing=True, the 999室 row is created cleanly without residents
+            st2 = import_room_areas_xlsx(conn, raw, create_missing=True)
+            self.assertEqual(st2["rooms_created"], 1)
+            self.assertEqual(st2["rooms_unchanged"], 2)
+
+        tpl = build_area_template_xlsx()
+        self.assertTrue(tpl.startswith(b"PK\x03\x04"))
+
 
 if __name__ == "__main__":
     unittest.main()

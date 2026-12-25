@@ -341,11 +341,13 @@
   async function renderBuildingsView() {
     const actions = [];
     if (canManageProp()) {
+      actions.push(`<button class="btn btn-secondary" id="btn-import-area">导入建筑面积 (.xlsx)</button>`);
       actions.push(`<button class="btn btn-secondary" id="btn-add-building">+ 新增楼栋</button>`);
       actions.push(`<button class="btn btn-secondary" id="btn-batch-rooms">批量生成房间</button>`);
       actions.push(`<button class="btn btn-primary" id="btn-add-room">+ 新增房间</button>`);
     }
     $("#topbar-actions").innerHTML = actions.join("");
+    $("#btn-import-area")?.addEventListener("click", () => openImportAreaModal());
     $("#btn-add-building")?.addEventListener("click", () => openBuildingModal());
     $("#btn-batch-rooms")?.addEventListener("click", () => openBatchRoomsModal());
     $("#btn-add-room")?.addEventListener("click", () => openRoomModal());
@@ -821,6 +823,76 @@
             renderBuildingsView();
           } catch (err) {
             toast(err.message, true);
+          }
+        });
+      }
+    );
+  }
+
+  function openImportAreaModal() {
+    openModal(
+      "批量导入建筑面积（仅更新面积）",
+      `<form id="import-area-form" class="form-stack">
+        <div style="padding:12px 14px;background:#f8f7f3;border:1px solid var(--border-hairline);border-radius:8px;font-size:12.5px;color:var(--ink-secondary)">
+          <strong>严格只改建筑面积：</strong>按表头 <code>楼栋 / 单元 / 用途 / 房号 / 面积 / ㎡</code> 匹配已有房间并仅更新面积，
+          表内如有 <code>姓名（待核）</code> 等其他列会被自动忽略，<strong>不会改动任何住户、房态或账单数据</strong>。
+        </div>
+        <div class="field">
+          <label>选择 Excel 文件（仅支持 .xlsx）*</label>
+          <input type="file" name="file" accept=".xlsx" required />
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px">
+          <input type="checkbox" name="create_missing" style="width:auto" />
+          <span>若系统中暂无对应房号，自动新建空置房间并写入面积（不导入人员）</span>
+        </label>
+        <div id="import-area-result" class="hidden"></div>
+        <div class="form-actions" style="justify-content:space-between">
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-dl-area-tpl">下载面积导入模板</button>
+          <div style="display:flex;gap:8px">
+            <button type="button" class="btn btn-secondary" id="m-cancel">关闭</button>
+            <button type="submit" class="btn btn-primary" id="import-area-submit">开始导入</button>
+          </div>
+        </div>
+      </form>`,
+      (body) => {
+        body.querySelector("#m-cancel").addEventListener("click", closeModal);
+        body.querySelector("#btn-dl-area-tpl").addEventListener("click", () => downloadExport("/api/rooms/area-template"));
+        body.querySelector("#import-area-form").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const btn = body.querySelector("#import-area-submit");
+          btn.disabled = true;
+          btn.textContent = "正在更新面积...";
+          try {
+            const formEl = e.target;
+            const fd = new FormData();
+            fd.append("file", formEl.querySelector('input[name="file"]').files[0]);
+            fd.append("create_missing", formEl.querySelector('input[name="create_missing"]').checked ? "true" : "false");
+            const res = await api("/api/rooms/import-area", { method: "POST", body: fd });
+            const box = body.querySelector("#import-area-result");
+            box.classList.remove("hidden");
+            box.innerHTML = `
+              <div style="padding:12px 14px;background:var(--accent-soft);border-radius:8px;font-size:13px;color:var(--ink-primary)">
+                <strong>面积导入完成！</strong><br/>
+                更新面积 <b>${res.rooms_updated}</b> 间 · 面积无变化 <b>${res.rooms_unchanged}</b> 间 ·
+                新建房间 <b>${res.rooms_created}</b> 间 · 未匹配房号 <b>${res.not_found_rows}</b> 行（跳过 ${res.skipped_rows} 行）
+                ${
+                  res.not_found_list?.length
+                    ? `<div style="margin-top:6px;font-size:12px;color:var(--warn)">未匹配房号（前${res.not_found_list.length}条）：${res.not_found_list.map(esc).join("、")}</div>`
+                    : ""
+                }
+                ${
+                  res.warnings?.length
+                    ? `<div style="margin-top:6px;font-size:12px;color:var(--warn)">${res.warnings.map(esc).join("<br/>")}</div>`
+                    : ""
+                }
+              </div>`;
+            toast(`已更新 ${res.rooms_updated} 间房的建筑面积`);
+            renderBuildingsView();
+          } catch (err) {
+            toast(err.message, true);
+          } finally {
+            btn.disabled = false;
+            btn.textContent = "开始导入";
           }
         });
       }
