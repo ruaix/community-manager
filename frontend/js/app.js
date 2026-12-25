@@ -1705,7 +1705,7 @@
       `<form id="user-form" class="form-grid">
         <div class="field"><label>登录用户名 *</label><input name="username" type="text" required ${u ? "disabled" : ""} value="${esc(u?.username || "")}" /></div>
         <div class="field"><label>姓名 / 显示名称 *</label><input name="display_name" type="text" required value="${esc(u?.display_name || "")}" /></div>
-        <div class="field"><label>分配角色 *</label>
+        <div class="field full"><label>分配角色 *</label>
           <select name="role">
             <option value="admin" ${u?.role === "admin" ? "selected" : ""}>超级管理员（全权限）</option>
             <option value="manager" ${u?.role === "manager" ? "selected" : ""}>物业管家（楼栋/房间/住户/车位/导入）</option>
@@ -1713,7 +1713,8 @@
             <option value="viewer" ${u?.role === "viewer" ? "selected" : ""}>只读访客（只读脱敏浏览）</option>
           </select>
         </div>
-        <div class="field"><label>${u ? "重置密码（留空不改）" : "初始密码（至少 6 位）*"}</label><div class="password-wrap"><input name="password" type="password" ${u ? "" : "required"} minlength="6" />${PW_EYE_BTN}</div></div>
+        <div class="field"><label>${u ? "重置密码（留空不改）" : "初始密码（至少 6 位）*"}</label><div class="password-wrap"><input name="password" type="password" ${u ? "" : "required"} minlength="6" placeholder="${u ? "留空则保持原密码" : "请输入至少 6 位密码"}" />${PW_EYE_BTN}</div></div>
+        <div class="field"><label>${u ? "确认重置密码" : "确认密码 *"}</label><div class="password-wrap"><input name="confirm_password" type="password" ${u ? "" : "required"} minlength="6" placeholder="请再次输入密码" />${PW_EYE_BTN}</div></div>
         ${
           u
             ? `<div class="field full"><label style="display:flex;align-items:center;gap:8px;cursor:pointer">
@@ -1732,6 +1733,14 @@
         body.querySelector("#user-form").addEventListener("submit", async (e) => {
           e.preventDefault();
           const fd = new FormData(e.target);
+          const pw = String(fd.get("password") || "");
+          const confirmPw = String(fd.get("confirm_password") || "");
+          if ((pw || confirmPw) && pw !== confirmPw) {
+            return toast("两次输入的密码不一致，请重新核对", true);
+          }
+          if (pw && pw.length < 6) {
+            return toast("密码长度不能少于 6 位", true);
+          }
           try {
             if (u) {
               const payload = {
@@ -1739,7 +1748,6 @@
                 role: fd.get("role"),
                 active: fd.get("active") === "on",
               };
-              const pw = String(fd.get("password") || "").trim();
               if (pw) payload.password = pw;
               await api(`/api/users/${u.id}`, { method: "PUT", body: JSON.stringify(payload) });
             } else {
@@ -1749,7 +1757,7 @@
                   username: fd.get("username"),
                   display_name: fd.get("display_name"),
                   role: fd.get("role"),
-                  password: fd.get("password"),
+                  password: pw,
                 }),
               });
             }
@@ -1768,8 +1776,9 @@
     openModal(
       "修改登录密码",
       `<form id="cpw-form" class="form-stack">
-        <div class="field"><label>原密码 *</label><div class="password-wrap"><input name="old_password" type="password" required />${PW_EYE_BTN}</div></div>
-        <div class="field"><label>新密码（至少 6 位）*</label><div class="password-wrap"><input name="new_password" type="password" minlength="6" required />${PW_EYE_BTN}</div></div>
+        <div class="field"><label>原密码 *</label><div class="password-wrap"><input name="old_password" type="password" required placeholder="请输入当前密码" />${PW_EYE_BTN}</div></div>
+        <div class="field"><label>新密码（至少 6 位）*</label><div class="password-wrap"><input name="new_password" type="password" minlength="6" required placeholder="请输入新密码" />${PW_EYE_BTN}</div></div>
+        <div class="field"><label>确认新密码 *</label><div class="password-wrap"><input name="confirm_new_password" type="password" minlength="6" required placeholder="请再次输入新密码" />${PW_EYE_BTN}</div></div>
         <div class="form-actions">
           <button type="button" class="btn btn-secondary" id="m-cancel">取消</button>
           <button type="submit" class="btn btn-primary">确认修改</button>
@@ -1780,12 +1789,17 @@
         body.querySelector("#cpw-form").addEventListener("submit", async (e) => {
           e.preventDefault();
           const fd = new FormData(e.target);
+          const newPw = String(fd.get("new_password") || "");
+          const confirmNewPw = String(fd.get("confirm_new_password") || "");
+          if (newPw !== confirmNewPw) {
+            return toast("两次输入的新密码不一致，请重新核对", true);
+          }
           try {
             await api("/api/auth/change-password", {
               method: "POST",
               body: JSON.stringify({
                 old_password: fd.get("old_password"),
-                new_password: fd.get("new_password"),
+                new_password: newPw,
               }),
             });
             closeModal();
