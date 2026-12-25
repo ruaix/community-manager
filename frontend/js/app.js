@@ -1693,6 +1693,12 @@
     }
   }
 
+  const PW_EYE_BTN = `
+    <button type="button" class="pw-toggle" aria-label="显示密码" title="显示/隐藏密码" data-visible="false">
+      <svg class="icon-eye" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>
+      <svg class="icon-eye-off hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-7 0-11-7-11-7a21.77 21.77 0 0 1 5.06-5.94"/><path d="M9.9 4.24A10.94 10.94 0 0 1 12 5c7 0 11 7 11 7a21.8 21.8 0 0 1-3.17 4.35"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+    </button>`;
+
   function openUserModal(u = null) {
     openModal(
       u ? `编辑账号 · ${u.username}` : "新建系统账号",
@@ -1707,7 +1713,7 @@
             <option value="viewer" ${u?.role === "viewer" ? "selected" : ""}>只读访客（只读脱敏浏览）</option>
           </select>
         </div>
-        <div class="field"><label>${u ? "重置密码（留空不改）" : "初始密码（至少 6 位）*"}</label><input name="password" type="password" ${u ? "" : "required"} minlength="6" /></div>
+        <div class="field"><label>${u ? "重置密码（留空不改）" : "初始密码（至少 6 位）*"}</label><div class="password-wrap"><input name="password" type="password" ${u ? "" : "required"} minlength="6" />${PW_EYE_BTN}</div></div>
         ${
           u
             ? `<div class="field full"><label style="display:flex;align-items:center;gap:8px;cursor:pointer">
@@ -1762,8 +1768,8 @@
     openModal(
       "修改登录密码",
       `<form id="cpw-form" class="form-stack">
-        <div class="field"><label>原密码 *</label><input name="old_password" type="password" required /></div>
-        <div class="field"><label>新密码（至少 6 位）*</label><input name="new_password" type="password" minlength="6" required /></div>
+        <div class="field"><label>原密码 *</label><div class="password-wrap"><input name="old_password" type="password" required />${PW_EYE_BTN}</div></div>
+        <div class="field"><label>新密码（至少 6 位）*</label><div class="password-wrap"><input name="new_password" type="password" minlength="6" required />${PW_EYE_BTN}</div></div>
         <div class="form-actions">
           <button type="button" class="btn btn-secondary" id="m-cancel">取消</button>
           <button type="submit" class="btn btn-primary">确认修改</button>
@@ -1801,6 +1807,19 @@
   }
 
   // ==================== Global Event Wiring ====================
+
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest(".pw-toggle");
+    if (!btn) return;
+    const input = btn.closest(".password-wrap")?.querySelector("input");
+    if (!input) return;
+    const showing = input.type === "text";
+    input.type = showing ? "password" : "text";
+    btn.dataset.visible = String(!showing);
+    btn.setAttribute("aria-label", showing ? "显示密码" : "隐藏密码");
+    btn.querySelector(".icon-eye")?.classList.toggle("hidden", !showing);
+    btn.querySelector(".icon-eye-off")?.classList.toggle("hidden", showing);
+  });
 
   $("#login-form").addEventListener("submit", async (e) => {
     e.preventDefault();

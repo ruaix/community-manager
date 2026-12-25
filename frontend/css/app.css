@@ -181,6 +181,40 @@ input:focus, select:focus, textarea:focus {
   box-shadow: 0 0 0 3px rgba(20, 108, 83, 0.12);
 }
 
+.password-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-wrap input {
+  padding-right: 38px;
+}
+
+.pw-toggle {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  padding: 0;
+  transition: color 0.14s ease, background 0.14s ease;
+}
+
+.pw-toggle:hover {
+  color: var(--ink-primary);
+  background: var(--bg-subtle);
+}
+
 .field {
   display: flex;
   flex-direction: column;
