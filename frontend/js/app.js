@@ -413,6 +413,7 @@
       const unitBlocks = [];
       for (const [unitName, flMap] of sortedUnits) {
         const floors = Array.from(flMap.keys()).sort((a, b) => b - a);
+        const maxPerFloor = Math.max(...floors.map((fl) => flMap.get(fl).length));
         const rowsHtml = floors
           .map((fl) => {
             const tiles = flMap
@@ -426,16 +427,17 @@
                     : rm.status === "装修"
                     ? "st-reno"
                     : "st-vacant";
+                const namesTxt = rm.resident_names || "未登记住户";
                 return `
                   <button class="room-tile ${stCls}" data-room-id="${rm.id}">
                     <div class="room-tile-top">
                       <span class="room-no">${esc(rm.room_no)}</span>
-                      <span style="display:flex;align-items:center;gap:5px">
+                      <span style="display:flex;align-items:center;gap:5px;flex-shrink:0">
                         ${rm.unpaid_bills > 0 ? '<span class="unpaid-dot" title="有未缴账单"></span>' : ""}
                         ${statusBadge(rm.status)}
                       </span>
                     </div>
-                    <div class="room-tile-sub">${esc(rm.resident_names || "未登记住户")}</div>
+                    <div class="room-tile-names" title="${esc(namesTxt)}">${esc(namesTxt)}</div>
                     <div class="room-tile-sub tabular" style="color:var(--ink-muted)">${esc(rm.usage_type)} · ${rm.area}㎡ · ${rm.resident_count}人</div>
                   </button>`;
               })
@@ -443,9 +445,10 @@
             return `<div class="floor-row"><div class="floor-label">${fl}F</div><div class="floor-rooms">${tiles}</div></div>`;
           })
           .join("");
-        unitBlocks.push(`<div class="unit-section"><h3 class="unit-heading">${esc(unitName)}</h3>${rowsHtml}</div>`);
+        const wideCls = maxPerFloor >= 4 ? " unit-wide" : "";
+        unitBlocks.push(`<div class="unit-section${wideCls}"><h3 class="unit-heading">${esc(unitName)}</h3>${rowsHtml}</div>`);
       }
-      contentHtml = `<div class="panel-body">${unitBlocks.join("")}</div>`;
+      contentHtml = `<div class="panel-body"><div class="units-grid">${unitBlocks.join("")}</div></div>`;
     } else {
       contentHtml = `
         <div class="table-wrap"><table class="data-table">
