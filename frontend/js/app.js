@@ -1699,6 +1699,50 @@
       <svg class="icon-eye-off hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-7 0-11-7-11-7a21.77 21.77 0 0 1 5.06-5.94"/><path d="M9.9 4.24A10.94 10.94 0 0 1 12 5c7 0 11 7 11 7a21.8 21.8 0 0 1-3.17 4.35"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
     </button>`;
 
+  const PW_RULES_HTML = `
+    <div class="pw-rules" data-pw-rules>
+      <span class="pw-rule" data-rule="len">至少8位</span>
+      <span class="pw-rule" data-rule="upper">大写字母</span>
+      <span class="pw-rule" data-rule="lower">小写字母</span>
+      <span class="pw-rule" data-rule="digit">数字</span>
+      <span class="pw-rule" data-rule="special">特殊字符</span>
+    </div>`;
+
+  function checkPasswordRules(pw) {
+    return {
+      len: pw.length >= 8,
+      upper: /[A-Z]/.test(pw),
+      lower: /[a-z]/.test(pw),
+      digit: /[0-9]/.test(pw),
+      special: /[^A-Za-z0-9\s]/.test(pw),
+    };
+  }
+
+  function passwordStrengthError(pw) {
+    const r = checkPasswordRules(pw);
+    const missing = [];
+    if (!r.len) missing.push("至少 8 位");
+    if (!r.upper) missing.push("大写字母");
+    if (!r.lower) missing.push("小写字母");
+    if (!r.digit) missing.push("数字");
+    if (!r.special) missing.push("特殊字符");
+    return missing.length ? `密码需满足：${missing.join("、")}` : "";
+  }
+
+  function bindPasswordRuleHints(container, inputName) {
+    const input = container.querySelector(`input[name="${inputName}"]`);
+    const rulesEl = container.querySelector("[data-pw-rules]");
+    if (!input || !rulesEl) return;
+    const update = () => {
+      const r = checkPasswordRules(input.value || "");
+      for (const [k, ok] of Object.entries(r)) {
+        rulesEl.querySelector(`[data-rule="${k}"]`)?.classList.toggle("ok", ok);
+      }
+    };
+    input.addEventListener("input", update);
+    update();
+  }
+
   function openUserModal(u = null) {
     openModal(
       u ? `编辑账号 · ${u.username}` : "新建系统账号",
@@ -1713,8 +1757,9 @@
             <option value="viewer" ${u?.role === "viewer" ? "selected" : ""}>只读访客（只读脱敏浏览）</option>
           </select>
         </div>
-        <div class="field"><label>${u ? "重置密码（留空不改）" : "初始密码（至少 6 位）*"}</label><div class="password-wrap"><input name="password" type="password" ${u ? "" : "required"} minlength="6" placeholder="${u ? "留空则保持原密码" : "请输入至少 6 位密码"}" />${PW_EYE_BTN}</div></div>
-        <div class="field"><label>${u ? "确认重置密码" : "确认密码 *"}</label><div class="password-wrap"><input name="confirm_password" type="password" ${u ? "" : "required"} minlength="6" placeholder="请再次输入密码" />${PW_EYE_BTN}</div></div>
+        <div class="field"><label>${u ? "重置密码（留空不改）" : "初始密码 *"}</label><div class="password-wrap"><input name="password" type="password" ${u ? "" : "required"} minlength="8" placeholder="${u ? "留空则保持原密码" : "至少 8 位含大小写/数字/符号"}" />${PW_EYE_BTN}</div></div>
+        <div class="field"><label>${u ? "确认重置密码" : "确认密码 *"}</label><div class="password-wrap"><input name="confirm_password" type="password" ${u ? "" : "required"} minlength="8" placeholder="请再次输入密码" />${PW_EYE_BTN}</div></div>
+        <div class="field full">${PW_RULES_HTML}</div>
         ${
           u
             ? `<div class="field full"><label style="display:flex;align-items:center;gap:8px;cursor:pointer">
@@ -1729,6 +1774,7 @@
         </div>
       </form>`,
       (body) => {
+        bindPasswordRuleHints(body, "password");
         body.querySelector("#m-cancel").addEventListener("click", closeModal);
         body.querySelector("#user-form").addEventListener("submit", async (e) => {
           e.preventDefault();
@@ -1738,8 +1784,9 @@
           if ((pw || confirmPw) && pw !== confirmPw) {
             return toast("两次输入的密码不一致，请重新核对", true);
           }
-          if (pw && pw.length < 6) {
-            return toast("密码长度不能少于 6 位", true);
+          if (pw) {
+            const errMsg = passwordStrengthError(pw);
+            if (errMsg) return toast(errMsg, true);
           }
           try {
             if (u) {
@@ -1777,20 +1824,27 @@
       "修改登录密码",
       `<form id="cpw-form" class="form-stack">
         <div class="field"><label>原密码 *</label><div class="password-wrap"><input name="old_password" type="password" required placeholder="请输入当前密码" />${PW_EYE_BTN}</div></div>
-        <div class="field"><label>新密码（至少 6 位）*</label><div class="password-wrap"><input name="new_password" type="password" minlength="6" required placeholder="请输入新密码" />${PW_EYE_BTN}</div></div>
-        <div class="field"><label>确认新密码 *</label><div class="password-wrap"><input name="confirm_new_password" type="password" minlength="6" required placeholder="请再次输入新密码" />${PW_EYE_BTN}</div></div>
+        <div class="field">
+          <label>新密码 *</label>
+          <div class="password-wrap"><input name="new_password" type="password" minlength="8" required placeholder="至少 8 位含大小写/数字/特殊字符" />${PW_EYE_BTN}</div>
+          ${PW_RULES_HTML}
+        </div>
+        <div class="field"><label>确认新密码 *</label><div class="password-wrap"><input name="confirm_new_password" type="password" minlength="8" required placeholder="请再次输入新密码" />${PW_EYE_BTN}</div></div>
         <div class="form-actions">
           <button type="button" class="btn btn-secondary" id="m-cancel">取消</button>
           <button type="submit" class="btn btn-primary">确认修改</button>
         </div>
       </form>`,
       (body) => {
+        bindPasswordRuleHints(body, "new_password");
         body.querySelector("#m-cancel").addEventListener("click", closeModal);
         body.querySelector("#cpw-form").addEventListener("submit", async (e) => {
           e.preventDefault();
           const fd = new FormData(e.target);
           const newPw = String(fd.get("new_password") || "");
           const confirmNewPw = String(fd.get("confirm_new_password") || "");
+          const errMsg = passwordStrengthError(newPw);
+          if (errMsg) return toast(errMsg, true);
           if (newPw !== confirmNewPw) {
             return toast("两次输入的新密码不一致，请重新核对", true);
           }

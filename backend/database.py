@@ -151,10 +151,10 @@ def init_db(seed_demo: bool = True):
         if user_cnt == 0:
             ts = now_str()
             default_users = [
-                ("admin", "系统管理员", hash_password("admin123"), "admin", 1, ts),
-                ("manager", "物业管家·林悦", hash_password("123456"), "manager", 1, ts),
-                ("finance", "财务专员·周明", hash_password("123456"), "finance", 1, ts),
-                ("viewer", "访客演示账号", hash_password("123456"), "viewer", 1, ts),
+                ("admin", "系统管理员", hash_password("Admin@123"), "admin", 1, ts),
+                ("manager", "物业管家·林悦", hash_password("Demo@1234"), "manager", 1, ts),
+                ("finance", "财务专员·周明", hash_password("Demo@1234"), "finance", 1, ts),
+                ("viewer", "访客演示账号", hash_password("Demo@1234"), "viewer", 1, ts),
             ]
             conn.executemany(
                 "INSERT INTO users(username, display_name, password_hash, role, active, created_at) VALUES (?,?,?,?,?,?)",

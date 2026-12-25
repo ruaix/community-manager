@@ -17,6 +17,7 @@ from backend.auth import (
     mask_id_card,
     mask_phone,
     require_roles,
+    validate_password_strength,
     verify_password,
 )
 from backend.database import add_audit_log, get_conn, init_db, now_str
@@ -55,13 +56,13 @@ class LoginRequest(BaseModel):
 
 class ChangePasswordRequest(BaseModel):
     old_password: str
-    new_password: str = Field(min_length=6)
+    new_password: str = Field(min_length=1)
 
 
 class UserCreate(BaseModel):
     username: str = Field(min_length=2, max_length=32)
     display_name: str = Field(min_length=1, max_length=40)
-    password: str = Field(min_length=6)
+    password: str = Field(min_length=1)
     role: str = Field(pattern="^(admin|manager|finance|viewer)$")
 
 
@@ -69,7 +70,7 @@ class UserUpdate(BaseModel):
     display_name: Optional[str] = None
     role: Optional[str] = Field(default=None, pattern="^(admin|manager|finance|viewer)$")
     active: Optional[bool] = None
-    password: Optional[str] = Field(default=None, min_length=6)
+    password: Optional[str] = None
 
 
 class BuildingIn(BaseModel):
@@ -190,6 +191,7 @@ def get_me(user: dict = Depends(get_current_user)):
 
 @app.post("/api/auth/change-password")
 def change_password(req: ChangePasswordRequest, user: dict = Depends(get_current_user)):
+    validate_password_strength(req.new_password)
     with get_conn() as conn:
         row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user["id"],)).fetchone()
         if not row or not verify_password(req.old_password, row["password_hash"]):
@@ -213,6 +215,7 @@ def list_users(user: dict = Depends(require_roles("admin"))):
 
 @app.post("/api/users")
 def create_user(req: UserCreate, user: dict = Depends(require_roles("admin"))):
+    validate_password_strength(req.password)
     with get_conn() as conn:
         exists = conn.execute("SELECT id FROM users WHERE username = ?", (req.username.strip(),)).fetchone()
         if exists:
@@ -227,6 +230,8 @@ def create_user(req: UserCreate, user: dict = Depends(require_roles("admin"))):
 
 @app.put("/api/users/{uid}")
 def update_user(uid: int, req: UserUpdate, user: dict = Depends(require_roles("admin"))):
+    if req.password:
+        validate_password_strength(req.password)
     with get_conn() as conn:
         target = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
         if not target:

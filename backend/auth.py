@@ -55,6 +55,33 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
+def validate_password_strength(password: str) -> None:
+    """Enforces >= 8 chars with uppercase, lowercase, digit, and special character."""
+    if not password or len(password) < 8:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="密码至少需要 8 位，且须包含大写字母、小写字母、数字和特殊字符",
+        )
+    has_upper = any("A" <= ch <= "Z" for ch in password)
+    has_lower = any("a" <= ch <= "z" for ch in password)
+    has_digit = any("0" <= ch <= "9" for ch in password)
+    has_special = any(not ch.isalnum() and not ch.isspace() for ch in password)
+    if not (has_upper and has_lower and has_digit and has_special):
+        missing = []
+        if not has_upper:
+            missing.append("大写字母")
+        if not has_lower:
+            missing.append("小写字母")
+        if not has_digit:
+            missing.append("数字")
+        if not has_special:
+            missing.append("特殊字符")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"密码强度不足：缺少{'、'.join(missing)}（需至少 8 位且包含大小写字母、数字和特殊字符）",
+        )
+
+
 def _b64url_encode(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 

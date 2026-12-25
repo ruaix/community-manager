@@ -15,7 +15,7 @@ def main():
     print("=" * 56)
     print("  小区综合管理系统 (Community Manager) 正在启动...")
     print(f"  本地访问地址: {url}")
-    print("  默认管理员账号: admin / admin123")
+    print("  默认管理员账号: admin / Admin@123")
     print("=" * 56)
 
     if open_browser and host in ("127.0.0.1", "localhost"):

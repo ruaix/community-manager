@@ -10,6 +10,9 @@ _TMP = tempfile.TemporaryDirectory()
 os.environ["COMMUNITY_DATA_DIR"] = _TMP.name
 os.environ["COMMUNITY_DB_PATH"] = os.path.join(_TMP.name, "test_community.db")
 
+from fastapi import HTTPException
+
+from backend.auth import validate_password_strength
 from backend.database import get_conn, init_db
 from backend.excel_io import build_bills_xlsx, build_residents_xlsx, import_residents_xlsx
 from backend.main import (
@@ -35,12 +38,18 @@ class CommunityManagerTest(unittest.TestCase):
         init_db(seed_demo=True)
 
     def test_01_auth_and_demo_users(self):
-        res = login(LoginRequest(username="admin", password="admin123"))
+        res = login(LoginRequest(username="admin", password="Admin@123"))
         self.assertEqual(res["user"]["role"], "admin")
         self.assertTrue(len(res["token"]) > 20)
 
         with self.assertRaises(Exception):
             login(LoginRequest(username="admin", password="wrong"))
+
+    def test_01b_password_strength_policy(self):
+        for weak in ["Ab1!xyz", "alllower1!", "ALLUPPER1!", "NoDigits!@", "NoSpecial12"]:
+            with self.assertRaises(HTTPException):
+                validate_password_strength(weak)
+        validate_password_strength("Strong@2026")
 
     def test_02_excel_import_and_dedup(self):
         wb = Workbook()
